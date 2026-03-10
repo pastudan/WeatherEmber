@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import "dotenv/config";
 import {
   geocode,
   fetchHistoricalDaily,

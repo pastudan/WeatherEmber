@@ -1,8 +1,17 @@
 import type { GeoLocation } from "../shared/types.js";
 
-const GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search";
-const ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive";
-const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
+const GEOCODE_URL = process.env.OPEN_METEO_GEOCODE_URL ?? "https://geocoding-api.open-meteo.com/v1/search";
+const ARCHIVE_URL = process.env.OPEN_METEO_ARCHIVE_URL ?? "https://archive-api.open-meteo.com/v1/archive";
+const FORECAST_URL = process.env.OPEN_METEO_FORECAST_URL ?? "https://api.open-meteo.com/v1/forecast";
+// Optional API key for Open-Meteo commercial plan (https://open-meteo.com/en/pricing)
+// Set OPEN_METEO_API_KEY in .env to use the paid tier with higher rate limits.
+const OPEN_METEO_API_KEY = process.env.OPEN_METEO_API_KEY ?? "";
+
+// Append API key to a URL if one is configured
+function withApiKey(url: URL): URL {
+  if (OPEN_METEO_API_KEY) url.searchParams.set("apikey", OPEN_METEO_API_KEY);
+  return url;
+}
 
 // Daily variables to request
 const DAILY_VARS = [
@@ -80,7 +89,7 @@ export async function geocode(query: string): Promise<GeoLocation[]> {
   url.searchParams.set("language", "en");
   url.searchParams.set("format", "json");
 
-  const res = await fetch(url.toString());
+  const res = await fetch(withApiKey(url).toString());
   if (!res.ok) throw new Error(`Geocode failed: ${res.statusText}`);
   const data = await res.json() as { results?: any[] };
 
@@ -123,7 +132,7 @@ export async function fetchHistoricalDaily(
   url.searchParams.set("wind_speed_unit", "ms");
   url.searchParams.set("timezone", "UTC");
 
-  const res = await fetch(url.toString());
+  const res = await fetch(withApiKey(url).toString());
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Historical fetch failed: ${res.statusText} - ${text}`);
@@ -169,7 +178,7 @@ export async function fetchForecastDaily(
   url.searchParams.set("wind_speed_unit", "ms");
   url.searchParams.set("timezone", "UTC");
 
-  const res = await fetch(url.toString());
+  const res = await fetch(withApiKey(url).toString());
   if (!res.ok) throw new Error(`Forecast fetch failed: ${res.statusText}`);
   const data = await res.json() as { daily: Record<string, any[]> };
   const d = data.daily;
@@ -248,7 +257,7 @@ async function fetchHourlyFromUrl(
   url.searchParams.set("wind_speed_unit", "ms");
   url.searchParams.set("timezone", "UTC");
 
-  const res = await fetch(url.toString());
+  const res = await fetch(withApiKey(url).toString());
   if (!res.ok) throw new Error(`Hourly fetch failed: ${res.statusText}`);
   const data = await res.json() as { hourly: Record<string, any[]> };
   const h = data.hourly;
