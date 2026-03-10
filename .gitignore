@@ -1,0 +1,11 @@
+node_modules/
+dist/
+
+# Cached weather data (parquet + binary) — regenerated automatically
+data/
+
+# TypeScript build info
+*.tsbuildinfo
+
+# OS
+.DS_Store

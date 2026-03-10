@@ -1,0 +1,291 @@
+/* ============================================================
+   Reset & full-page layout — NO body scroll ever
+   ============================================================ */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0d0d0f;
+  color: #d8d8d8;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* ============================================================
+   Header
+   ============================================================ */
+#header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  height: 48px;
+  background: #111115;
+  border-bottom: 1px solid #222;
+  flex-shrink: 0;
+  z-index: 100;
+}
+
+#brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.brand-icon { font-size: 20px; }
+
+.brand-name {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  color: #f0a050;
+  white-space: nowrap;
+}
+
+#search-wrapper {
+  flex: 1;
+  max-width: 400px;
+  position: relative;
+}
+
+#search-inner {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+#search-input {
+  width: 100%;
+  padding: 7px 36px 7px 12px;
+  background: #1a1a20;
+  border: 1px solid #2e2e3a;
+  border-radius: 6px;
+  color: #ddd;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+#search-input:focus {
+  border-color: #4a7cc0;
+}
+
+#search-input::placeholder {
+  color: #555;
+}
+
+#search-btn {
+  position: absolute;
+  right: 6px;
+  background: none;
+  border: none;
+  color: #666;
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  transition: color 0.15s;
+}
+
+#search-btn:hover { color: #aaa; }
+
+#suggestions {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: #16161e;
+  border: 1px solid #2e2e3a;
+  border-radius: 6px;
+  list-style: none;
+  z-index: 200;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+#suggestions li {
+  padding: 9px 12px;
+  cursor: pointer;
+  color: #ccc;
+  font-size: 13px;
+  border-bottom: 1px solid #222;
+  transition: background 0.1s;
+}
+
+#suggestions li:last-child { border-bottom: none; }
+#suggestions li:hover { background: #1e1e2a; color: #fff; }
+#suggestions li.suggestion-none { color: #555; cursor: default; }
+
+#location-name {
+  font-size: 13px;
+  color: #888;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+  flex-shrink: 0;
+}
+
+/* ============================================================
+   Status bar
+   ============================================================ */
+#status-bar {
+  font-size: 11px;
+  color: #555;
+  padding: 3px 16px;
+  background: #0d0d0f;
+  flex-shrink: 0;
+  border-bottom: 1px solid #191919;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: 22px;
+  line-height: 16px;
+}
+
+/* ============================================================
+   Charts container — fills remaining height, no overflow
+   ============================================================ */
+#charts-container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 2px;
+  gap: 2px;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  position: relative;
+}
+
+#charts-container:active {
+  cursor: grabbing;
+}
+
+/* Chart rows */
+.chart-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-top: 1px solid #161618;
+}
+
+.chart-row:first-child {
+  border-top: none;
+}
+
+.chart-row--temp   { flex: 5; }
+.chart-row--small  { flex: 1.6; }
+.chart-row--last   { flex: 1.6; }
+
+.chart-label {
+  position: absolute;
+  top: 4px;
+  left: 58px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #444;
+  pointer-events: none;
+  z-index: 10;
+  user-select: none;
+}
+
+.chart-el {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+}
+
+/* ============================================================
+   uPlot overrides — dark theme
+   ============================================================ */
+.uplot,
+.u-wrap,
+.u-over,
+.u-under {
+  background: transparent !important;
+}
+
+.u-legend {
+  display: none !important;
+}
+
+.u-cursor-x {
+  border-left: 1px solid rgba(255,255,255,0.2) !important;
+}
+
+.u-cursor-y {
+  display: none !important;
+}
+
+.u-select {
+  display: none !important;
+}
+
+/* ============================================================
+   Loading overlay
+   ============================================================ */
+#loading-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(13,13,15,0.80);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  backdrop-filter: blur(2px);
+}
+
+.spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid #222;
+  border-top-color: #f0a050;
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ============================================================
+   Forecast future region visual cue
+   ============================================================ */
+.u-over {
+  /* A very subtle right-side tint for future dates is applied via JS draw hook */
+}
+
+/* Scrollbar for suggestions */
+#suggestions::-webkit-scrollbar {
+  width: 4px;
+}
+#suggestions::-webkit-scrollbar-track {
+  background: #111;
+}
+#suggestions::-webkit-scrollbar-thumb {
+  background: #333;
+  border-radius: 2px;
+}
