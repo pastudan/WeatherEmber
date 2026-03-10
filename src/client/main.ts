@@ -17,7 +17,6 @@ import { COL } from "../shared/types.js";
 import type { GeoLocation } from "../shared/types.js";
 import type { UnpackedBuffer } from "./lib/binary.js";
 import "uplot/dist/uPlot.min.css";
-import "./styles/main.css";
 
 // ---------------------------------------------------------------------------
 // State
@@ -61,6 +60,7 @@ const HOURLY_THRESHOLD = 7 * 86400;  // < 7 days visible → switch to hourly
 
 const searchInput = document.getElementById("search-input") as HTMLInputElement;
 const searchBtn = document.getElementById("search-btn") as HTMLButtonElement;
+const searchLoading = document.getElementById("search-loading") as HTMLElement;
 const locationName = document.getElementById("location-name")!;
 const suggestionBox = document.getElementById("suggestions")!;
 const statusBar = document.getElementById("status-bar")!;
@@ -74,6 +74,11 @@ const daylightEl = document.getElementById("chart-daylight")!;
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+function setSearchLoading(on: boolean) {
+  searchLoading.style.display = on ? "block" : "none";
+  searchBtn.style.display = on ? "none" : "flex";
+}
 
 function setStatus(msg: string, isError = false) {
   statusBar.textContent = msg;
@@ -382,12 +387,15 @@ async function loadLocation(loc: GeoLocation) {
 
 async function runSearch(q: string) {
   if (!q.trim()) return;
+  setSearchLoading(true);
   try {
     const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`);
     geocodeResults = await res.json();
     renderSuggestions();
   } catch (e: any) {
     setStatus(`Search error: ${e.message}`, true);
+  } finally {
+    setSearchLoading(false);
   }
 }
 
@@ -460,9 +468,10 @@ window.addEventListener("resize", () => {
 // ---------------------------------------------------------------------------
 
 async function bootstrap() {
-  setStatus("Loading Test City…");
+  setStatus("Loading San Francisco…");
+  setSearchLoading(true);
   try {
-    const res = await fetch("/api/geocode?q=Test+City");
+    const res = await fetch("/api/geocode?q=San+Francisco");
     const results: GeoLocation[] = await res.json();
     if (results[0]) {
       searchInput.value = `${results[0].name}, ${results[0].region}, ${results[0].country}`;
@@ -470,6 +479,8 @@ async function bootstrap() {
     }
   } catch {
     setStatus("Search for a location above to get started.");
+  } finally {
+    setSearchLoading(false);
   }
 }
 

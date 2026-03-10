@@ -66,6 +66,10 @@ async function ensureFullHistory(locationId: number, lat: number, lon: number) {
   backfillInProgress.set(locationId, p);
 }
 
+// In-memory geocode cache — results rarely change, TTL 24h
+const geocodeCache = new Map<string, { results: any[]; ts: number }>();
+const GEOCODE_TTL = 24 * 60 * 60 * 1000;
+
 // --- Geocoding ---
 app.get("/api/geocode", async (c) => {
   const q = c.req.query("q");
@@ -84,9 +88,16 @@ app.get("/api/geocode", async (c) => {
     }]);
   }
 
+  const key = q.trim().toLowerCase();
+  const cached = geocodeCache.get(key);
+  if (cached && Date.now() - cached.ts < GEOCODE_TTL) {
+    return c.json(cached.results, 200, { "Cache-Control": "public, max-age=86400" });
+  }
+
   try {
     const results = await geocode(q);
-    return c.json(results);
+    geocodeCache.set(key, { results, ts: Date.now() });
+    return c.json(results, 200, { "Cache-Control": "public, max-age=86400" });
   } catch (e: any) {
     console.error("[geocode]", e.message);
     return c.json({ error: e.message }, 500);

@@ -106,6 +106,24 @@ html, body {
 
 #search-btn:hover { color: #aaa; }
 
+/* Inline search loading indicator — replaces the search icon */
+#search-loading {
+  position: absolute;
+  right: 10px;
+  display: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #333;
+  border-top-color: #7ab;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
 #suggestions {
   display: none;
   position: absolute;
