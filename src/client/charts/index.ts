@@ -7,16 +7,18 @@ import type { UnpackedBuffer } from "../lib/binary.js";
 // X-axis tick placement — stable, UTC-aligned ticks at clean intervals
 // ---------------------------------------------------------------------------
 
-// Threshold (in seconds) for switching to hourly labels
-const HOURLY_LABEL_THRESHOLD = 7 * 86400;
+// Threshold (in seconds) for switching to hourly labels on x-axis
+// Matches ~60px/day at typical screen widths (1920px ≈ 32 days, use 21 as buffer)
+const HOURLY_LABEL_THRESHOLD = 21 * 86400;
 
 // Choose a clean tick interval (in seconds) that gives ~5–10 ticks across the range.
 // All intervals align to UTC boundaries so ticks never jump during pan.
 function pickInterval(rangeSecs: number): { secs: number; type: "hour" | "day" | "month" } {
   if (rangeSecs <=  1 * 86400)  return { secs:  3600,       type: "hour"  }; // ≤1d  → every 1h
   if (rangeSecs <=  3 * 86400)  return { secs:  3 * 3600,   type: "hour"  }; // ≤3d  → every 3h
-  if (rangeSecs <=  6 * 86400)  return { secs:  6 * 3600,   type: "hour"  }; // ≤6d  → every 6h (~24)
-  if (rangeSecs <= 14 * 86400)  return { secs:  86400,      type: "day"   }; // ≤14d → every day
+  if (rangeSecs <=  7 * 86400)  return { secs:  6 * 3600,   type: "hour"  }; // ≤7d  → every 6h
+  if (rangeSecs <= 14 * 86400)  return { secs: 12 * 3600,   type: "hour"  }; // ≤14d → every 12h
+  if (rangeSecs <= 21 * 86400)  return { secs:  86400,      type: "day"   }; // ≤21d → every day
   if (rangeSecs <= 60 * 86400)  return { secs:  7 * 86400,  type: "day"   }; // ≤60d → every 7d
   if (rangeSecs <= 200 * 86400) return { secs:  30 * 86400, type: "month" }; // ≤200d→ monthly
   if (rangeSecs <= 500 * 86400) return { secs:  60 * 86400, type: "month" }; // ≤500d→ bi-monthly
@@ -60,10 +62,10 @@ function makeSplits(_u: uPlot, _axisIdx: number, min: number, max: number): numb
 }
 
 // Format a single tick value given the current range
-function formatTick(v: number, rangeSecs: number): string {
+function formatTick(v: number, rangeSecs: number, hourlyMode: boolean): string {
   const d = new Date(v * 1000);
 
-  if (rangeSecs < HOURLY_LABEL_THRESHOLD) {
+  if (hourlyMode || rangeSecs < HOURLY_LABEL_THRESHOLD) {
     const h = d.getUTCHours();
     if (h === 0) {
       return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
@@ -77,8 +79,8 @@ function formatTick(v: number, rangeSecs: number): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
-function makeTimeAxisValues(rangeSecs: number) {
-  return (_u: uPlot, vals: number[]) => vals.map((v) => formatTick(v, rangeSecs));
+function makeTimeAxisValues(rangeSecs: number, hourlyMode = false) {
+  return (_u: uPlot, vals: number[]) => vals.map((v) => formatTick(v, rangeSecs, hourlyMode));
 }
 
 // Returns true if a Unix timestamp (seconds) is at UTC midnight
@@ -88,9 +90,9 @@ function isMidnight(v: number): boolean {
 
 // Hook that repaints midnight tick labels in a brighter, bolder style.
 // Attach to the bottom (daylight) chart's drawAxes hook.
-export function makeMidnightLabelHook(getRangeSecs: () => number): (u: uPlot) => void {
+export function makeMidnightLabelHook(getRangeSecs: () => number, getHourlyActive: () => boolean): (u: uPlot) => void {
   return (u: uPlot) => {
-    if (getRangeSecs() >= HOURLY_LABEL_THRESHOLD) return;
+    if (!getHourlyActive() && getRangeSecs() >= HOURLY_LABEL_THRESHOLD) return;
 
     const axis = u.axes[0];
     if (!axis || !axis.show) return;
@@ -128,11 +130,11 @@ export function makeMidnightLabelHook(getRangeSecs: () => number): (u: uPlot) =>
 
 // Called on every range change — updates splits function + label formatter.
 // The inertia layer's setScale redraws every frame, so no manual redraw needed.
-export function updateXAxisFormatter(plot: uPlot, rangeSecs: number) {
+export function updateXAxisFormatter(plot: uPlot, rangeSecs: number, hourlyMode: boolean) {
   const axis = plot.axes[0];
   if (!axis) return;
   axis.splits = makeSplits;
-  axis.values = makeTimeAxisValues(rangeSecs);
+  axis.values = makeTimeAxisValues(rangeSecs, hourlyMode);
 }
 
 // ---------------------------------------------------------------------------

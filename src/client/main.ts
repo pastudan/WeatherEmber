@@ -17,6 +17,7 @@ import { COL } from "../shared/types.js";
 import type { GeoLocation } from "../shared/types.js";
 import type { UnpackedBuffer } from "./lib/binary.js";
 import "uplot/dist/uPlot.min.css";
+import "./styles/main.css";
 
 // ---------------------------------------------------------------------------
 // State
@@ -52,7 +53,14 @@ let currentRangeSecs = 7 * 86400;
 // Smoothing sigma: ~3 day radius for daily data
 const DAILY_SMOOTH_SIGMA = 2.5;
 // Zoom threshold (seconds) for hourly switch
-const HOURLY_THRESHOLD = 7 * 86400;  // < 7 days visible → switch to hourly
+// Switch to hourly when days are spaced at least this many px apart
+const HOURLY_PX_PER_DAY = 60;
+
+function isHourlyZoom(rangeSecs: number): boolean {
+  const chartW = getChartWidth();
+  const pxPerDay = chartW / (rangeSecs / 86400);
+  return pxPerDay >= HOURLY_PX_PER_DAY;
+}
 
 // ---------------------------------------------------------------------------
 // DOM refs
@@ -158,7 +166,6 @@ function buildPlots(preserveRange?: [number, number]) {
     requestAnimationFrame(() => buildPlots(preserveRange));
     return;
   }
-
   const tempH = Math.floor(totalH * 0.50);
   const smallH = Math.floor(totalH * 0.165);
   const lastH = totalH - tempH - smallH * 2;
@@ -182,7 +189,7 @@ function buildPlots(preserveRange?: [number, number]) {
   const windPlot = new uPlot(windOpts, [smoothed.times, windData] as any, windEl);
 
   // Daylight chart (bottom, shows x-axis + midnight label overdraw)
-  const midnightHook = makeMidnightLabelHook(() => currentRangeSecs);
+  const midnightHook = makeMidnightLabelHook(() => currentRangeSecs, () => state.isHourlyActive);
   const daylightOpts = buildDaylightChartOptions(w, lastH, { drawAxes: [midnightHook] });
   const daylightData = buildDaylightData(smoothed);
   const daylightPlot = new uPlot(daylightOpts, daylightData as any, daylightEl);
@@ -273,10 +280,10 @@ function onRangeChange(minTs: number, maxTs: number) {
   // Only update the axis formatter on the bottom (daylight) chart
   const daylightPlot = plots[3];
   if (daylightPlot) {
-    updateXAxisFormatter(daylightPlot, rangeSecs);
+    updateXAxisFormatter(daylightPlot, rangeSecs, state.isHourlyActive);
   }
 
-  if (rangeSecs <= HOURLY_THRESHOLD) {
+  if (isHourlyZoom(rangeSecs)) {
     tryActivateHourly(minTs, maxTs);
   } else if (state.isHourlyActive) {
     revertToDaily();
@@ -320,7 +327,7 @@ async function tryActivateHourly(minTs: number, maxTs: number) {
 
     // Only activate if we're still zoomed in
     const [curMin, curMax] = inertia?.getRange() ?? [0, 0];
-    if (curMax - curMin <= HOURLY_THRESHOLD) {
+    if (isHourlyZoom(curMax - curMin)) {
       activateHourly(hourly);
     }
 
