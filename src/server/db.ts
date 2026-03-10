@@ -46,6 +46,20 @@ function climateBinPath(locationId: number) {
   return join(DATA_DIR, `${locationId}_climate.bin`);
 }
 
+// Single grow-only parquet for all past (pre-today) hourly data
+export function hourlyPastParquetPath(locationId: number) {
+  return join(DATA_DIR, `${locationId}_hourly_past.parquet`);
+}
+
+// Pre-packed binary + sidecar meta file for the most-recently-served hourly window
+function hourlyBinPath(locationId: number) {
+  return join(DATA_DIR, `${locationId}_hourly.bin`);
+}
+
+function hourlyBinMetaPath(locationId: number) {
+  return join(DATA_DIR, `${locationId}_hourly.bin.meta`);
+}
+
 // ---------------------------------------------------------------------------
 // Cache helpers
 // ---------------------------------------------------------------------------
@@ -106,6 +120,120 @@ export function findHourlyCache(locationId: number, startDate: string, endDate: 
     }
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Hourly past-parquet helpers
+// ---------------------------------------------------------------------------
+
+export function hasHourlyPastParquet(locationId: number): boolean {
+  return existsSync(hourlyPastParquetPath(locationId));
+}
+
+// Query rows from the grow-only past parquet for the given date range.
+export async function queryHourlyFromPast(
+  locationId: number,
+  startDate: string,
+  endDate: string,
+): Promise<Array<{ time: number; temp: number | null; feels: number | null;
+  humidity: number | null; precip: number | null; cloud: number | null; wind: number | null }>> {
+  const c = await getDB();
+  const path = hourlyPastParquetPath(locationId);
+  const result = await c.runAndReadAll(`
+    SELECT
+      epoch(time)::INTEGER AS time,
+      CAST(temp AS DOUBLE) AS temp,
+      CAST(feels AS DOUBLE) AS feels,
+      CAST(humidity AS DOUBLE) AS humidity,
+      CAST(precip AS DOUBLE) AS precip,
+      CAST(cloud AS DOUBLE) AS cloud,
+      CAST(wind AS DOUBLE) AS wind
+    FROM read_parquet('${path}')
+    WHERE time >= '${startDate}'::TIMESTAMP
+      AND time <  ('${endDate}'::DATE + INTERVAL 1 DAY)::TIMESTAMP
+    ORDER BY time ASC
+  `);
+  return result.getRowObjects() as any;
+}
+
+// Merge-append new rows into the grow-only past parquet, deduplicating by timestamp.
+// Existing rows win on conflict (archive data is authoritative once written).
+export async function mergeIngestHourlyPast(
+  locationId: number,
+  rows: HourlyRow[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  const c = await getDB();
+  const path = hourlyPastParquetPath(locationId);
+
+  await c.run(`CREATE OR REPLACE TABLE tmp_hourly_new (
+    time TIMESTAMP, temp DOUBLE, feels DOUBLE,
+    humidity DOUBLE, precip DOUBLE, cloud DOUBLE, wind DOUBLE
+  )`);
+
+  const BATCH = 2000;
+  for (let i = 0; i < rows.length; i += BATCH) {
+    const batch = rows.slice(i, i + BATCH);
+    await c.run(`INSERT INTO tmp_hourly_new VALUES ${batch.map(r => `(
+      '${r.time}'::TIMESTAMP,
+      ${r.temp ?? "NULL"},
+      ${r.feels ?? "NULL"},
+      ${r.humidity ?? "NULL"},
+      ${r.precip ?? "NULL"},
+      ${r.cloud ?? "NULL"},
+      ${r.wind ?? "NULL"}
+    )`).join(",")}`);
+  }
+
+  if (existsSync(path)) {
+    // Merge: existing rows + new rows for timestamps not already present
+    await c.run(`
+      CREATE OR REPLACE TABLE tmp_hourly_merged AS
+      SELECT * FROM read_parquet('${path}')
+      UNION ALL
+      SELECT * FROM tmp_hourly_new
+      WHERE time NOT IN (SELECT time FROM read_parquet('${path}'))
+      ORDER BY time ASC
+    `);
+    await c.run(`COPY tmp_hourly_merged TO '${path}' (FORMAT PARQUET, COMPRESSION ZSTD)`);
+    await c.run(`DROP TABLE IF EXISTS tmp_hourly_merged`);
+  } else {
+    await c.run(`COPY tmp_hourly_new TO '${path}' (FORMAT PARQUET, COMPRESSION ZSTD)`);
+  }
+
+  await c.run(`DROP TABLE IF EXISTS tmp_hourly_new`);
+  console.log(`[db] Merged ${rows.length} rows into hourly past parquet: ${path}`);
+
+  // Invalidate the hourly .bin — it may no longer reflect the latest data
+  invalidateHourlyBin(locationId);
+}
+
+// ---------------------------------------------------------------------------
+// Hourly .bin cache helpers
+// ---------------------------------------------------------------------------
+
+export function hasHourlyBin(locationId: number, startDate: string, endDate: string): boolean {
+  const metaPath = hourlyBinMetaPath(locationId);
+  if (!existsSync(hourlyBinPath(locationId)) || !existsSync(metaPath)) return false;
+  try {
+    const meta = readFileSync(metaPath, "utf8").trim().split("\n");
+    return meta[0] === startDate && meta[1] === endDate;
+  } catch { return false; }
+}
+
+export function readHourlyBin(locationId: number): Uint8Array {
+  const b = readFileSync(hourlyBinPath(locationId));
+  return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+}
+
+export function writeHourlyBin(locationId: number, buf: ArrayBuffer, startDate: string, endDate: string): void {
+  writeFileSync(hourlyBinPath(locationId), Buffer.from(buf));
+  writeFileSync(hourlyBinMetaPath(locationId), `${startDate}\n${endDate}\n`);
+}
+
+export function invalidateHourlyBin(locationId: number): void {
+  try { rmSync(hourlyBinPath(locationId)); } catch {}
+  try { rmSync(hourlyBinMetaPath(locationId)); } catch {}
 }
 
 // ---------------------------------------------------------------------------

@@ -222,6 +222,16 @@ export async function fetchHourly(
   return [...pastRows, ...futureRows.filter(r => !seen.has(r.time))];
 }
 
+// Fetch only archive (past) hourly data — always from ARCHIVE_URL, safe to cache permanently.
+export function fetchHourlyArchive(lat: number, lon: number, startDate: string, endDate: string): Promise<HourlyRow[]> {
+  return fetchHourlyFromUrl(ARCHIVE_URL, lat, lon, startDate, endDate);
+}
+
+// Fetch only forecast (today + future) hourly data — always from FORECAST_URL, short TTL.
+export function fetchHourlyForecast(lat: number, lon: number, startDate: string, endDate: string): Promise<HourlyRow[]> {
+  return fetchHourlyFromUrl(FORECAST_URL, lat, lon, startDate, endDate);
+}
+
 async function fetchHourlyFromUrl(
   baseUrl: string,
   lat: number,

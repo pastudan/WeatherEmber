@@ -8,7 +8,8 @@ import {
   fetchHistoricalDaily,
   fetchFullHistoricalDaily,
   fetchForecastDaily,
-  fetchHourly,
+  fetchHourlyArchive,
+  fetchHourlyForecast,
 } from "./openmeteo.js";
 import {
   hasDailyCache,
@@ -19,12 +20,17 @@ import {
   readClimateBin,
   writeDailyBin,
   writeClimateBin,
-  findHourlyCache,
+  hasHourlyPastParquet,
+  hasHourlyBin,
+  readHourlyBin,
+  writeHourlyBin,
+  invalidateHourlyBin,
+  hourlyPastParquetPath,
+  queryHourlyFromPast,
+  mergeIngestHourlyPast,
   ingestDaily,
   mergeIngestDaily,
-  ingestHourly,
   queryDaily,
-  queryHourly,
   queryClimatology,
 } from "./db.js";
 import { packColumns } from "./binary.js";
@@ -171,6 +177,32 @@ app.get("/api/history/:locationId/daily", async (c) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Hourly live cache — today + future data in memory, TTL 30 minutes.
+// Historical (past) data is stored permanently in a per-location parquet.
+// ---------------------------------------------------------------------------
+
+interface LiveHourlyEntry {
+  rows: Array<{ time: string; temp: number | null; feels: number | null;
+    humidity: number | null; precip: number | null; cloud: number | null; wind: number | null }>;
+  fetchedAt: number;
+  start: string; // first date in the live range (today)
+  end: string;   // last date fetched
+}
+
+const hourlyLiveCache = new Map<number, LiveHourlyEntry>();
+const LIVE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+function todayUTC(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function yesterdayUTC(): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
 // --- Hourly data for a date window ---
 app.get("/api/history/:locationId/hourly", async (c) => {
   const locationId = parseInt(c.req.param("locationId"), 10);
@@ -187,30 +219,107 @@ app.get("/api/history/:locationId/hourly", async (c) => {
   const lon = parseFloat(lonStr);
 
   // Cap end date to today + 14 days (Open-Meteo forecast limit)
-  const maxEnd = new Date();
-  maxEnd.setDate(maxEnd.getDate() + 14);
-  const cappedEnd = end > maxEnd.toISOString().slice(0, 10)
-    ? maxEnd.toISOString().slice(0, 10)
-    : end;
+  const maxEndDt = new Date();
+  maxEndDt.setUTCDate(maxEndDt.getUTCDate() + 14);
+  const cappedEnd = end > maxEndDt.toISOString().slice(0, 10)
+    ? maxEndDt.toISOString().slice(0, 10) : end;
+
+  const today = todayUTC();
+  const yesterday = yesterdayUTC();
 
   try {
-    if (!findHourlyCache(locationId, start, cappedEnd)) {
-      console.log(`[server] Fetching hourly ${start}..${cappedEnd} for location ${locationId}...`);
-      const rows = await fetchHourly(lat, lon, start, cappedEnd);
-      await ingestHourly(locationId, start, cappedEnd, rows);
+    // Fast path: exact window already packed to .bin
+    if (hasHourlyBin(locationId, start, cappedEnd)) {
+      return c.body(readHourlyBin(locationId), 200, {
+        "Content-Type": "application/octet-stream",
+        "Cache-Control": "public, max-age=1800",
+      });
     }
 
-    const rows = await queryHourly(locationId, start, cappedEnd);
+    // ── Past segment (start → yesterday) ──────────────────────────────────
+    // Once a day is in the past parquet it is never re-fetched.
+    let pastRows: Array<{ time: number; temp: number | null; feels: number | null;
+      humidity: number | null; precip: number | null; cloud: number | null; wind: number | null }> = [];
+
+    if (start <= yesterday) {
+      const pastEnd = cappedEnd < today ? cappedEnd : yesterday;
+
+      if (!hasHourlyPastParquet(locationId)) {
+        // First time: fetch entire past range and write to permanent parquet
+        console.log(`[server] Fetching archive hourly ${start}..${pastEnd} for location ${locationId}...`);
+        const fetched = await fetchHourlyArchive(lat, lon, start, pastEnd);
+        await mergeIngestHourlyPast(locationId, fetched);
+      } else {
+        // Parquet exists — check if it already covers the requested past range.
+        // Query first; if we get rows back for the full range we're done.
+        // If there are gaps (user scrolled far back), fetch the missing stretch.
+        const existing = await queryHourlyFromPast(locationId, start, pastEnd);
+        // Simple gap check: if we have fewer than expected hours, fetch and merge
+        const expectedHours = (new Date(pastEnd).getTime() - new Date(start).getTime()) / 3600000 + 1;
+        if (existing.length < expectedHours * 0.9) {
+          console.log(`[server] Hourly past parquet gap detected (${existing.length}/${Math.floor(expectedHours)}h), fetching ${start}..${pastEnd}...`);
+          const fetched = await fetchHourlyArchive(lat, lon, start, pastEnd);
+          await mergeIngestHourlyPast(locationId, fetched);
+        }
+      }
+
+      pastRows = await queryHourlyFromPast(locationId, start, pastEnd);
+    }
+
+    // ── Live segment (today → cappedEnd) ──────────────────────────────────
+    // Kept in memory only; written to past parquet by midnight rollover.
+    let liveRowsByTime: Map<string, typeof hourlyLiveCache extends Map<any, infer V> ? V["rows"][0] : never> = new Map();
+
+    if (cappedEnd >= today) {
+      const liveEnd = cappedEnd;
+      const cached = hourlyLiveCache.get(locationId);
+      const isStale = !cached || (Date.now() - cached.fetchedAt) > LIVE_TTL_MS
+        || cached.end < liveEnd;
+
+      if (isStale) {
+        console.log(`[server] Fetching live hourly ${today}..${liveEnd} for location ${locationId}...`);
+        const fetched = await fetchHourlyForecast(lat, lon, today, liveEnd);
+        const entry: LiveHourlyEntry = {
+          rows: fetched.map(r => ({ ...r })),
+          fetchedAt: Date.now(),
+          start: today,
+          end: liveEnd,
+        };
+        hourlyLiveCache.set(locationId, entry);
+        invalidateHourlyBin(locationId);
+      }
+
+      const live = hourlyLiveCache.get(locationId)!;
+      // Filter to requested range
+      for (const r of live.rows) {
+        if (r.time >= today && r.time.slice(0, 10) <= cappedEnd) {
+          liveRowsByTime.set(r.time, r);
+        }
+      }
+    }
+
+    // ── Merge & pack ──────────────────────────────────────────────────────
+    // Convert live rows (string timestamps) to epoch seconds for merging
+    const liveConverted = Array.from(liveRowsByTime.values()).map(r => ({
+      time: Math.floor(new Date(r.time.endsWith("Z") ? r.time : r.time + "Z").getTime() / 1000),
+      temp: r.temp, feels: r.feels, humidity: r.humidity,
+      precip: r.precip, cloud: r.cloud, wind: r.wind,
+    }));
+
+    const allRows = [...pastRows, ...liveConverted]
+      .sort((a, b) => a.time - b.time);
 
     const buf = packColumns(
       [COL.TIME, COL.TAVG, COL.FEELS_MAX, COL.HUMIDITY, COL.PRECIP, COL.CLOUD, COL.WIND],
       [
-        rows.map((r) => r.time), rows.map((r) => r.temp),
-        rows.map((r) => r.feels), rows.map((r) => r.humidity),
-        rows.map((r) => r.precip), rows.map((r) => r.cloud),
-        rows.map((r) => r.wind),
+        allRows.map(r => r.time),    allRows.map(r => r.temp),
+        allRows.map(r => r.feels),   allRows.map(r => r.humidity),
+        allRows.map(r => r.precip),  allRows.map(r => r.cloud),
+        allRows.map(r => r.wind),
       ],
     );
+
+    writeHourlyBin(locationId, buf, start, cappedEnd);
 
     return c.body(buf, 200, {
       "Content-Type": "application/octet-stream",
@@ -280,6 +389,47 @@ app.get("/api/climate/:locationId", async (c) => {
     return c.json({ error: e.message }, 500);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Midnight rollover — flush today's live cache to permanent past parquet
+// Runs at 00:05 UTC each day so the just-completed day becomes permanent.
+// ---------------------------------------------------------------------------
+
+function scheduleMidnightRollover() {
+  const now = new Date();
+  const nextRollover = new Date();
+  nextRollover.setUTCHours(0, 5, 0, 0); // 00:05 UTC
+  if (nextRollover <= now) nextRollover.setUTCDate(nextRollover.getUTCDate() + 1);
+  const msUntil = nextRollover.getTime() - now.getTime();
+
+  setTimeout(async () => {
+    console.log("[server] Midnight rollover: flushing live hourly cache to past parquet...");
+    const yesterday = yesterdayUTC();
+
+    for (const [locationId, entry] of hourlyLiveCache.entries()) {
+      // Only flush rows that are now in the past (before today)
+      const pastRows = entry.rows.filter(r => r.time.slice(0, 10) <= yesterday);
+      if (pastRows.length === 0) continue;
+      try {
+        await mergeIngestHourlyPast(locationId, pastRows);
+        console.log(`[server] Flushed ${pastRows.length} rows for location ${locationId} to past parquet`);
+      } catch (e: any) {
+        console.error(`[server] Rollover failed for ${locationId}:`, e.message);
+      }
+    }
+
+    // Clear the live cache so fresh forecast data is fetched next request
+    hourlyLiveCache.clear();
+    console.log("[server] Midnight rollover complete");
+
+    // Schedule the next rollover
+    scheduleMidnightRollover();
+  }, msUntil);
+
+  console.log(`[server] Next hourly rollover scheduled in ${Math.round(msUntil / 60000)}m`);
+}
+
+scheduleMidnightRollover();
 
 // Serve Vite-built frontend in production
 app.use(

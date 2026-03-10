@@ -10,7 +10,7 @@
     "build": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "start": "node dist/server/index.js",
-    "cache:clear": "rm -rf data/*.bin data/*.parquet data/*.marker"
+    "cache:clear": "rm -rf data/*.bin data/*.bin.meta data/*.parquet data/*.marker"
   },
   "dependencies": {
     "@duckdb/node-api": "^1.5.0-r.1",
